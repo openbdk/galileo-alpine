@@ -9,6 +9,15 @@ Checks (each is a command whose output must match):
   bankon-ram      the toolkit runs
   bootstrap       openbdk-bootstrap completes (bash, doas, apk cache)
   offline-apk     bitcoind installs from the ISO with networking unplugged
+  init_on_free    the kernel zeroes freed pages
+  hardening       /etc/sysctl.d/galileo.conf is applied (unprivileged BPF off, ptrace scoped)
+  parallel        OpenRC starts services in parallel
+  complete        galileo-complete installs the complete set from the ISO, offline
+
+Measured (printed; save the output as release/VERSION/BOOT-TEST.txt): seconds from
+power-on to the login prompt, memory in use and packages in RAM after login, and the
+same with the complete set.
+Checks that an older ISO does not have fail; the measurements still print.
 """
 import os, re, socket, subprocess, sys, time
 
@@ -25,6 +34,7 @@ qemu = subprocess.Popen([
     "-nic", "none", "-no-reboot",
 ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+t0 = time.time()
 for _ in range(50):
     if os.path.exists(sock_path):
         break
@@ -59,13 +69,39 @@ def run(cmd, timeout=120):
     read_until(r"# $", 10)
     return rc, out
 
+def resync():
+    """After a timeout the shell may still be busy: interrupt it, then wait for a
+    marker that only a fresh command can print (the echoed line does not match)."""
+    global buf
+    s.sendall(b"\x03")
+    time.sleep(1)
+    tag = f"__SYNC{len(results) + len(metrics)}"
+    s.sendall(f"echo {tag}_$((1+1))__\n".encode())
+    read_until(re.escape(tag) + r"_2__", 30)
+    read_until(r"# $", 10)
+
 results = []
+metrics = []
+def measure(name, cmd, unit=""):
+    # the value is wrapped in a marker: bash writes bracketed-paste escapes and \r
+    # around output on a serial tty, so a bare number cannot be matched reliably
+    try:
+        rc, out = run(f"echo __V=$({cmd})__")
+        m = re.findall(r"__V=\s*(\d+(?:\.\d+)?)\s*__", out)
+        value = m[-1] if rc == 0 and m else "n/a"
+    except TimeoutError:
+        value = "n/a"
+        resync()
+    metrics.append((name, value, unit))
+    print(f"  {name:<28} {value} {unit}")
+
 def check(name, cmd, must, timeout=120):
     try:
         rc, out = run(cmd, timeout)
         ok = rc == 0 and re.search(must, out) is not None
     except TimeoutError as e:
         ok, out = False, str(e)
+        resync()
     results.append((name, ok))
     print(f"  {'PASS' if ok else 'FAIL'}  {name}")
     if not ok:
@@ -73,9 +109,14 @@ def check(name, cmd, must, timeout=120):
 
 try:
     read_until(r"login: ", 240)
+    boot_s = time.time() - t0
     s.sendall(b"root\n")
     read_until(r"# $", 30)
     run("stty cols 200; export PS1='# '")
+    metrics.append(("boot to login", f"{boot_s:.1f}", "s"))
+    print(f"  {'boot to login':<28} {boot_s:.1f} s")
+    measure("memory in use after login", "free -m | awk '/^Mem:/ {print $3}'", "MB")
+    measure("packages in RAM after login", "apk info | wc -l")
     check("diskless", "awk '$2==\"/\"{print $3}' /proc/mounts", r"tmpfs")
     check("amnesia", "bankon-amnesia status", r"RAM vault mounted\s+yes[\s\S]*core dumps off\s+yes")
     check("zram", "grep zram /proc/swaps", r"/dev/zram")
@@ -83,6 +124,13 @@ try:
     check("bootstrap", "openbdk-bootstrap root", r"ready for openbdk/builder")
     check("offline-apk", "apk add -q bitcoin bitcoin-cli && bitcoind -version | head -1", r"Bitcoin Core", 300)
     check("init_on_free", "cat /proc/cmdline", r"init_on_free=1")
+    # keys only galileo.conf changes from the kernel's defaults, with their exact values
+    check("hardening", "echo $(sysctl -n kernel.unprivileged_bpf_disabled kernel.kexec_load_disabled fs.protected_regular kernel.yama.ptrace_scope)",
+          r"(?:^|[^\d ])1 1 2 1(?:[^\d ]|$)")
+    check("parallel", "grep '^rc_parallel=' /etc/rc.conf", r'rc_parallel="YES"')
+    check("complete", "galileo-complete && command -v stress-ng sysbench tcpdump aria2c", r"complete set: (\d+) of \1 installed", 300)
+    measure("memory in use with complete", "free -m | awk '/^Mem:/ {print $3}'", "MB")
+    measure("packages in RAM with complete", "apk info | wc -l")
 finally:
     try:
         s.sendall(b"poweroff\n")

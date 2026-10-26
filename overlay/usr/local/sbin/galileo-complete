@@ -1,0 +1,66 @@
+#!/bin/sh
+# galileo-complete — bring a core Galileo Alpine session up to the complete set.
+#
+#   galileo-complete                    every package in /etc/galileo/complete.world, from the ISO (offline)
+#   galileo-complete --foundry          … then Foundry, the musl build pinned by sha256 (needs the network)
+#   galileo-complete --oppenheimer DIR [ARGS…]
+#                                       … then bankonOS Build O, Oppenheimer, from a bankonOS checkout, with
+#                                       ARGS passed to it (e.g. --operator USER). cryptoAGI/bankonOS is private:
+#                                       clone it with your credentials. OPPENHEIMER_RESERVE_MB defaults to 256 here
+#   galileo-complete status             what of the complete set is installed
+#
+# Boot with galileo=complete on the kernel line and the offline part runs at boot.
+# Everything lands in RAM, like the rest of the session: nothing is kept unless `lbu commit`.
+set -eu
+WORLD=/etc/galileo/complete.world
+BUILDS=/opt/bankonme/builds
+say() { echo "[galileo-complete] $*"; }
+die() { echo "[galileo-complete] $*" >&2; exit 1; }
+pkgs() { grep -v '^#' "$WORLD" | grep -v '^$'; }
+
+case "${1:-}" in -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+[ -s "$WORLD" ] || die "missing $WORLD"
+
+status() {
+    total=0 have=0 missing=""
+    for p in $(pkgs); do
+        total=$((total + 1))
+        if apk info -e "$p" >/dev/null 2>&1; then have=$((have + 1)); else missing="$missing $p"; fi
+    done
+    echo "complete set: $have of $total installed${missing:+ — missing:$missing}"
+    if command -v forge >/dev/null; then echo "foundry: $(forge --version | head -1)"; else echo "foundry: not installed"; fi
+    [ "$total" -gt 0 ] && [ "$have" -eq "$total" ]
+}
+
+[ "${1:-}" = status ] && { status; exit $?; }
+[ "$(id -u)" -eq 0 ] || die "needs root (doas galileo-complete)"
+
+foundry=0 opp=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --foundry)     foundry=1; shift ;;
+        --oppenheimer) opp="${2:?--oppenheimer DIR (a bankonOS checkout)}"; shift 2; break ;;
+        *) die "unknown option $1 (galileo-complete --help)" ;;
+    esac
+done
+
+# shellcheck disable=SC2046
+apk add -q --no-network $(pkgs) || die "apk could not install the complete set from the ISO"
+say "complete set installed from the ISO ($(pkgs | wc -l) packages)"
+if [ -x /usr/bin/bitcoind ] && [ ! -f /etc/bankonme/bitcoin.conf ]; then
+    bash "$BUILDS/alpine/chomsky.build" conf >/dev/null || die "bitcoin.conf step failed (see /var/log/bankonme/)"
+    say "bitcoin.conf + read-only AION RPC user written"
+fi
+if [ "$foundry" -eq 1 ]; then
+    bash "$BUILDS/alpine/chomsky.build" foundry || die "foundry install failed (it needs the network)"
+    say "foundry: $(forge --version | head -1)"
+fi
+if [ -n "$opp" ]; then
+    [ -f "$opp/oppenheimer.install" ] || die "$opp has no oppenheimer.install (check out the oppenheimer branch of cryptoAGI/bankonOS)"
+    status
+    # the root here is a RAM tmpfs: Oppenheimer's default 1500 MB disk reserve would refuse everything
+    export OPPENHEIMER_RESERVE_MB="${OPPENHEIMER_RESERVE_MB:-256}"
+    say "handing over to Oppenheimer: $opp/oppenheimer.install $*"
+    exec bash "$opp/oppenheimer.install" "$@"
+fi
+status

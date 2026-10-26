@@ -23,6 +23,10 @@ install -D -m 0755 "${src}/builds/share/thotmap.py"                     "${o}/us
     echo "bankonos_commit=$(git -C "${src}" rev-parse HEAD)"
     echo "bankonos_dirty=$(git -C "${src}" diff --quiet HEAD -- builds && echo no || echo yes)"
     echo "synced=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    ( cd "${o}" && find usr/local etc/default etc/init.d/bankon-amnesia opt -type f | sort | xargs sha256sum )
+    # only the files copied above: the rest of overlay/ belongs to this repository
+    ( cd "${o}" && sha256sum usr/local/bin/bankon-ram usr/local/sbin/bankon-amnesia etc/default/bankon-amnesia \
+        etc/init.d/bankon-amnesia opt/bankonme/builds/versions.env opt/bankonme/builds/lib/common.sh \
+        opt/bankonme/builds/alpine/chomsky.build opt/bankonme/builds/hume.check \
+        usr/local/bin/bankon-share usr/local/bin/thotmap.py )
 } > "${here}/vendor.lock"
 echo "overlay synced from $(git -C "${src}" rev-parse --short HEAD) — see vendor.lock"

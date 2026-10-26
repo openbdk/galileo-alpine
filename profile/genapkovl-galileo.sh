@@ -15,6 +15,9 @@ rc_add() { mkdir -p "$tmp/etc/runlevels/$2"; ln -sf "/etc/init.d/$1" "$tmp/etc/r
 # the Galileo files (owned by root, modes as in the repo)
 cp -a "$GALILEO_OVERLAY"/. "$tmp"/
 chown -R 0:0 "$tmp"
+# git keeps only the executable bit: modes come from the build checkout's umask.
+# Nothing in the overlay may be group- or world-writable (doas refuses such a config).
+chmod -R go-w "$tmp"
 
 echo "$HOSTNAME" > "$tmp/etc/hostname"
 
@@ -27,7 +30,10 @@ auto eth0
 iface eth0 inet dhcp
 IFACES
 
-# installed into RAM from the ISO at every boot (must be in the profile's apks)
+# installed into RAM from the ISO at every boot: the core set, what the Galileo
+# tools themselves use. The complete set (/etc/galileo/complete.world) is on the
+# ISO too and installs offline with galileo-complete, or at boot with galileo=complete.
+mkdir -p "$tmp/etc/apk"
 cat > "$tmp/etc/apk/world" <<WORLD
 alpine-base
 bash
@@ -37,33 +43,28 @@ util-linux-misc
 procps-ng
 doas
 shadow
+ca-certificates
 git
 curl
 jq
 zram-init
 zstd
-lz4
-xz
-squashfs-tools
-stress-ng
-sysbench
 openssl
-net-tools
 iproute2
 iputils
-traceroute
-mtr
-ethtool
-bind-tools
-tcpdump
 nftables
 tor
 torsocks
 cryptsetup
-macchanger
 python3
-aria2
 WORLD
+
+# OpenRC starts independent services in parallel (Alpine's own rc.conf, one
+# setting changed). The build container's openrc is the ISO's: same branch.
+if [ -f /etc/rc.conf ]; then
+	sed 's/^#\{0,1\}rc_parallel=.*/rc_parallel="YES"/' /etc/rc.conf > "$tmp/etc/rc.conf"
+	grep -q '^rc_parallel="YES"' "$tmp/etc/rc.conf" || echo 'rc_parallel="YES"' >> "$tmp/etc/rc.conf"
+fi
 
 rc_add devfs sysinit
 rc_add dmesg sysinit

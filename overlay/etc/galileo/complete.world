@@ -1,0 +1,25 @@
+# Galileo Alpine — the complete set: installed into RAM from the ISO by
+# galileo-complete (or at boot with galileo=complete on the kernel line).
+# The core set is /etc/apk/world; everything here is on the ISO as well, so
+# no network is needed.
+bitcoin
+bitcoin-cli
+aria2
+xz
+lz4
+bzip2
+lzop
+squashfs-tools
+stress-ng
+sysbench
+net-tools
+traceroute
+mtr
+ethtool
+bind-tools
+tcpdump
+macchanger
+findutils
+grep
+sed
+gawk

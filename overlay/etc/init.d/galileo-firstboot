@@ -2,6 +2,7 @@
 # Galileo Alpine — runs at every boot (diskless: every boot is the first).
 #   - bash as root's shell (what openBDK's basher.sh sets up, done here unattended)
 #   - with `openbdk=1` on the kernel command line: openbdk-bootstrap runs too
+#   - with `galileo=complete`: the complete set installs from the ISO (galileo-complete)
 description="Galileo Alpine first boot"
 
 depend() {
@@ -12,6 +13,11 @@ depend() {
 start() {
     ebegin "Galileo first boot"
     command -v usermod >/dev/null && usermod -s /bin/bash root 2>/dev/null
+    if grep -qw 'galileo=complete' /proc/cmdline; then
+        /usr/local/sbin/galileo-complete >/var/log/galileo-complete.log 2>&1 \
+            && einfo "complete set installed (/var/log/galileo-complete.log)" \
+            || ewarn "galileo-complete failed (/var/log/galileo-complete.log)"
+    fi
     if grep -qw 'openbdk=1' /proc/cmdline; then
         /usr/local/sbin/openbdk-bootstrap root >/var/log/openbdk-bootstrap.log 2>&1 \
             && einfo "openbdk-bootstrap done (/var/log/openbdk-bootstrap.log)" \
