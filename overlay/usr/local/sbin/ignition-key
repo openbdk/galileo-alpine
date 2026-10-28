@@ -5,6 +5,8 @@
 # up to IGNITION_WAIT seconds (default 15).
 set -u
 wait=${IGNITION_WAIT:-15}
+# the usual key filesystems, loaded up front (BusyBox mount only tries what is loaded)
+for fs in vfat exfat ext4; do modprobe -q "$fs" 2>/dev/null; done
 found() { [ -f "$1/bankonOS/deploy/ignition.sh" ] && { echo "$1/bankonOS/deploy"; exit 0; }; }
 while :; do
     for m in /media/* /mnt/*; do [ -d "$m" ] && found "$m"; done
