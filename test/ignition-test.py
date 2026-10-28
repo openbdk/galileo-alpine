@@ -97,10 +97,11 @@ try:
     check("cmdline", "ignition=plan" in out, out)
     rc, out = run("grep ' /media/ignition-' /proc/mounts")
     check("key", rc == 0 and " ro," in out, out)
-    # the plan runs in the background from galileo-firstboot: wait for it to finish
+    # the plan runs in the background from galileo-firstboot (ignition.sh, which execs
+    # oppenheimer.install under the same pid): wait for it to finish
     out = ""
     for _ in range(90):
-        rc, out = run("cat /var/log/ignition.log 2>/dev/null; pgrep -f ignition.sh >/dev/null && echo __RUNNING__")
+        rc, out = run("cat /var/log/ignition.log 2>/dev/null; pgrep -f 'ignition.sh|oppenheimer.install' >/dev/null && echo __RUNNING__")
         if "__RUNNING__" not in out.replace("echo __RUNNING__", ""):
             break
         time.sleep(2)
