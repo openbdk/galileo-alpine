@@ -6,7 +6,8 @@ KEY.img is a disk image whose filesystem holds bankonOS/deploy (made by bankonOS
 oppenheimer/make-deploy.sh). There is no network device: the plan must come from the key alone.
 
 Checks:
-  menu        the boot prompt lists the Ignition entries
+  menu        the boot prompt lists the Ignition entries (on the screen: ISOLINUX does not copy SAY
+              lines to the serial port, so they are read from VGA text memory)
   cmdline     the kernel was started with ignition=plan
   key         ignition-key found and mounted the key read-only
   verified    Ignition checked the key against its SHA256SUMS
@@ -16,13 +17,16 @@ import os, re, socket, subprocess, sys, time
 
 iso, key = sys.argv[1], sys.argv[2]
 sock_path = "/tmp/ignition-serial.sock"
-if os.path.exists(sock_path):
-    os.unlink(sock_path)
+mon_path = "/tmp/ignition-monitor.sock"
+for p in (sock_path, mon_path):
+    if os.path.exists(p):
+        os.unlink(p)
 qemu = subprocess.Popen([
     "qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "1536", "-smp", "2",
     "-cdrom", iso, "-boot", "d", "-display", "none",
     "-drive", f"file={key},format=raw,if=virtio,readonly=on",
     "-chardev", f"socket,id=s0,path={sock_path},server=on,wait=off", "-serial", "chardev:s0",
+    "-monitor", f"unix:{mon_path},server=on,wait=off",
     "-nic", "none", "-no-reboot",
 ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 for _ in range(50):
@@ -59,6 +63,20 @@ def run(cmd, timeout=60):
     read_until(r"# $", 10)
     return rc, out
 
+def screen():
+    """the VGA text screen (80x25 at 0xb8000), as the person at the machine sees it"""
+    m = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    m.connect(mon_path); m.settimeout(2)
+    dump = "/tmp/ignition-vga.bin"
+    m.sendall(f'pmemsave 0xb8000 4000 "{dump}"\n'.encode())
+    for _ in range(20):
+        if os.path.exists(dump) and os.path.getsize(dump) == 4000:
+            break
+        time.sleep(0.25)
+    m.close()
+    chars = open(dump, "rb").read()[0::2].decode("cp437")
+    return "\n".join(chars[i:i + 80].rstrip() for i in range(0, 2000, 80))
+
 results = []
 def check(name, ok, detail=""):
     results.append((name, ok))
@@ -67,7 +85,8 @@ def check(name, ok, detail=""):
         print("        " + detail.strip().replace("\n", "\n        ")[-900:])
 
 try:
-    menu = read_until(r"boot: ", 60)
+    read_until(r"boot: ", 60)
+    menu = screen()
     check("menu", all(w in menu for w in ("Ignition: Oppenheimer complete", "Ignition: choose modules", "Ignition: plan")), menu)
     s.sendall(b"plan\r")
     read_until(r"login: ", 240)
