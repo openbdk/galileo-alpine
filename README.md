@@ -35,6 +35,26 @@ The ISO carries everything; the boot decides how much of it goes into RAM.
 component of every bankonOS build that runs on Alpine. bankonOS is private, so the ISO does not carry
 it: clone the `oppenheimer` branch with your credentials, then point `DIR` at the checkout.
 
+## Ignition: Oppenheimer from the key
+
+The boot menu also offers **Ignition**, bankonOS's codename for its installation programs. Ignition
+installs bankonOS Build O, Oppenheimer, with AION and openBDK, from **the key**: a drive (any
+filesystem, FAT included) that holds a `bankonOS/deploy` folder made by bankonOS's
+`oppenheimer/make-deploy.sh`. Keep the key plugged in and pick:
+
+| Label (BIOS prompt) | UEFI menu | Kernel word | What happens |
+|---|---|---|---|
+| `lts` (default) | Galileo (core) | — | the RAM system |
+| `complete` | Galileo complete | `galileo=complete` | the complete set from the ISO, offline |
+| `ignition` | Ignition: Oppenheimer complete | `ignition=complete` | finds the key; every module Alpine can run, in the background (`/var/log/ignition.log`) |
+| `choose` | Ignition: choose modules | `ignition=choose` | finds the key; the chooser opens at root's console login |
+| `plan` | Ignition: plan | `ignition=plan` | finds the key; the plan goes to `/var/log/ignition.log` |
+
+`ignition-key` finds the key: it mounts each attached filesystem read-only, waiting up to 15 s for USB
+storage, and keeps the one with `bankonOS/deploy/ignition.sh`. Ignition checks the key against its
+`SHA256SUMS` before it unpacks anything. The modules fetch their packages over the network, and what
+they install lands in RAM. The BIOS prompt waits 5 s and the UEFI menu 5 s.
+
 ## Boot sequence
 
 ```
