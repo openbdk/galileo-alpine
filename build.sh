@@ -6,12 +6,14 @@ set -euo pipefail
 VERSION="${1:?usage: build.sh VERSION (e.g. 0.1.0)}"
 ALPINE_BRANCH="${ALPINE_BRANCH:-v3.24}"
 APORTS_REF="${APORTS_REF:-de51ebac9230046e58032d397ee1f0a10a069627}"   # 3.24-stable, 2026-09-25
+# any mirror of aports will do (e.g. https://github.com/alpinelinux/aports.git): the commit decides
+APORTS_URL="${APORTS_URL:-https://gitlab.alpinelinux.org/alpine/aports.git}"
 here="$(cd "$(dirname "$0")" && pwd)"
 # podman preferred, docker as the fallback
 rt="$(command -v podman || command -v docker)" || { echo "podman or docker required" >&2; exit 1; }
 mkdir -p "${here}/dist"
 "$rt" run --rm \
     -v "${here}:/src" -v "${here}/dist:/out" -v galileo-alpine-work:/work \
-    -e VERSION="$VERSION" -e ALPINE_BRANCH="$ALPINE_BRANCH" -e APORTS_REF="$APORTS_REF" \
+    -e VERSION="$VERSION" -e ALPINE_BRANCH="$ALPINE_BRANCH" -e APORTS_REF="$APORTS_REF" -e APORTS_URL="$APORTS_URL" \
     -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     docker.io/library/alpine:3.24 sh /src/scripts/build-in-alpine.sh

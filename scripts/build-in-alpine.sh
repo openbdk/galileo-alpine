@@ -19,10 +19,15 @@ done
 git config --global --add safe.directory "*"
 
 # aports scripts, pinned to a commit of the release branch
+APORTS_URL="${APORTS_URL:-https://gitlab.alpinelinux.org/alpine/aports.git}"
 if [ ! -d /work/aports/.git ]; then
-    git clone -q --filter=blob:none --no-checkout https://gitlab.alpinelinux.org/alpine/aports.git /work/aports
+    rm -rf /work/aports
+    git clone -q --filter=blob:none --no-checkout "$APORTS_URL" /work/aports
 fi
+git -C /work/aports remote set-url origin "$APORTS_URL"
 git -C /work/aports fetch -q --depth 1 origin "$APORTS_REF"
+# a mirror serves the commit asked for, or nothing is built
+[ "$(git -C /work/aports rev-parse FETCH_HEAD)" = "$APORTS_REF" ] || { echo "aports: ${APORTS_URL} did not serve ${APORTS_REF}" >&2; exit 1; }
 git -C /work/aports -c advice.detachedHead=false checkout -q FETCH_HEAD -- scripts
 cp profile/mkimg.galileo.sh profile/genapkovl-galileo.sh /work/aports/scripts/
 
