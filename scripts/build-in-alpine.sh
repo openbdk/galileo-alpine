@@ -55,8 +55,8 @@ git -C /src archive --format=tar.gz --prefix=galileo-alpine/ HEAD > /work/overla
     echo "sha256 $(sha256sum /work/overlay/opt/openbdk/src/galileo-alpine.tar.gz | cut -d' ' -f1)  galileo-alpine.tar.gz"
 } > /work/overlay/opt/openbdk/src/SOURCE.txt
 export GALILEO_OVERLAY=/work/overlay
-GALILEO_NODE="${GALILEO_NODE:-}"
-su build -c "cd /work/aports/scripts && GALILEO_OVERLAY=$GALILEO_OVERLAY GALILEO_NODE=$GALILEO_NODE sh mkimage.sh \
+GALILEO_NODE="${GALILEO_NODE:-}" GALILEO_NODE_USB="${GALILEO_NODE_USB:-no}" GALILEO_NODE_TOR="${GALILEO_NODE_TOR:-no}"
+su build -c "cd /work/aports/scripts && GALILEO_OVERLAY=$GALILEO_OVERLAY GALILEO_NODE=$GALILEO_NODE GALILEO_NODE_USB=$GALILEO_NODE_USB GALILEO_NODE_TOR=$GALILEO_NODE_TOR sh mkimage.sh \
     --tag $ALPINE_BRANCH --outdir /work/iso --workdir /work/cache --arch x86_64 --profile galileo \
     --repository https://dl-cdn.alpinelinux.org/alpine/$ALPINE_BRANCH/main \
     --repository https://dl-cdn.alpinelinux.org/alpine/$ALPINE_BRANCH/community"

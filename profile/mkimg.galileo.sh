@@ -50,10 +50,14 @@ profile_galileo() {
 # over Tor only (tails' way: Tor starts, every other way out is closed, the MAC is randomised).
 galileo_boot_entries() {   # label|title|extra kernel words
 	if [ -n "${GALILEO_NODE:-}" ]; then
-		echo "node|openBDK ${GALILEO_NODE}: in RAM (amnesic)|node=${GALILEO_NODE} node.mode=ram"
+		# the role's own limits (build.sh reads them): no RAM entry for a chain RAM cannot hold, no Tor entry for p2p
+		# Tor cannot carry; the first entry printed is the default
+		[ "${GALILEO_NODE_USB:-no}" = yes ] || echo "node|openBDK ${GALILEO_NODE}: in RAM (amnesic)|node=${GALILEO_NODE} node.mode=ram"
 		echo "nodeusb|openBDK ${GALILEO_NODE}: data on the USB partition|node=${GALILEO_NODE} node.mode=usb"
-		echo "nodetor|openBDK ${GALILEO_NODE}: in RAM, Tor only|node=${GALILEO_NODE} node.mode=ram node.tor=1"
-		echo "nodeusbtor|openBDK ${GALILEO_NODE}: USB data, Tor only|node=${GALILEO_NODE} node.mode=usb node.tor=1"
+		if [ "${GALILEO_NODE_TOR:-no}" = yes ]; then
+			[ "${GALILEO_NODE_USB:-no}" = yes ] || echo "nodetor|openBDK ${GALILEO_NODE}: in RAM, Tor only|node=${GALILEO_NODE} node.mode=ram node.tor=1"
+			echo "nodeusbtor|openBDK ${GALILEO_NODE}: USB data, Tor only|node=${GALILEO_NODE} node.mode=usb node.tor=1"
+		fi
 	fi
 	echo "lts|Galileo (core)|"
 	echo "complete|Galileo complete|galileo=complete"
@@ -69,7 +73,7 @@ syslinux_gen_config() {
 	[ -z "$syslinux_serial" ] || echo "SERIAL $syslinux_serial"
 	echo "TIMEOUT 50"
 	echo "PROMPT 1"
-	_default=lts; [ -z "${GALILEO_NODE:-}" ] || _default=node
+	_default=$(galileo_boot_entries | head -1 | cut -d'|' -f1)
 	echo "DEFAULT $_default"
 	echo "SAY Galileo Alpine (openBDK)${GALILEO_NODE:+, node ${GALILEO_NODE}}: type a label and Enter, or wait for $_default"
 	galileo_boot_entries | while IFS='|' read -r _label _title _extra; do

@@ -23,6 +23,7 @@ import os, re, socket, subprocess, sys, time
 
 iso = sys.argv[1]
 NODE = sys.argv[sys.argv.index("--node") + 1] if "--node" in sys.argv else ""
+SELF = "--self" in sys.argv   # images from galileo-alpine 0.3.0 on carry their source (openbdk-image)
 sock_path = "/tmp/galileo-serial.sock"
 if os.path.exists(sock_path):
     os.unlink(sock_path)
@@ -123,13 +124,26 @@ try:
     check("zram", "grep zram /proc/swaps", r"/dev/zram")
     check("bankon-ram", "bankon-ram status | head -20", r"diskless\s+yes")
     check("bootstrap", "openbdk-bootstrap root", r"ready for openbdk/builder")
-    if NODE:   # an openBDK node image: its default boot entry brought the node up in RAM (galileo-firstboot → openbdk-node)
+    if NODE:   # an openBDK node image: its default boot entry brings the node up (galileo-firstboot → openbdk-node)
         check("node-listed", "openbdk-node list", NODE)
-        check("node-entry", "cat /proc/cmdline", rf"node={NODE} node\.mode=ram")
-        check("node-up", f"for i in $(seq 80); do openbdk-node status | grep -q 'process  running' && break; sleep 3; done; openbdk-node status; tail -n 8 /var/log/openbdk-node.log /var/log/openbdk-{NODE}.log 2>/dev/null",
-              rf"role\s+{NODE}[\s\S]*mode\s+ram[\s\S]*process\s+running", 300)
+        rc, cmdline = run("cat /proc/cmdline")
+        if "node.mode=usb" in cmdline:
+            # a role RAM cannot hold boots to its USB entry; with no OPENBDK-DATA partition attached it must say so
+            check("node-entry", "cat /proc/cmdline", rf"node={NODE} node\.mode=usb")
+            check("node-needs-data", "for i in $(seq 40); do grep -q OPENBDK-DATA /var/log/openbdk-node.log 2>/dev/null && break; sleep 3; done; cat /var/log/openbdk-node.log", r"no partition labelled OPENBDK-DATA", 200)
+            check("node-plan", f"openbdk-node plan {NODE} --usb", rf"role\s+{NODE}")
+        else:
+            check("node-entry", "cat /proc/cmdline", rf"node={NODE} node\.mode=ram")
+            check("node-up", f"for i in $(seq 80); do openbdk-node status | grep -q 'process  running' && break; sleep 3; done; openbdk-node status; tail -n 8 /var/log/openbdk-node.log /var/log/openbdk-{NODE}.log 2>/dev/null",
+                  rf"role\s+{NODE}[\s\S]*mode\s+ram[\s\S]*process\s+running", 300)
+    if SELF:   # the image carries its own source and can build bankon.iso and node images from it (openbdk-image)
+        check("carries-source", "openbdk-image source", r"galileo-alpine [0-9a-f]{40}")
+        check("plans-bankon", "openbdk-image plan bankon 2026.11.09", r"builds\s+bankon-2026\.11\.09\.iso")
+        check("plans-bdk6", "openbdk-image plan node bdk6-devnet", r"builds\s+openbdk-bdk6-devnet-")
     check("offline-apk", "for i in $(seq 60); do apk add -q bitcoin bitcoin-cli 2>/dev/null && break; sleep 2; done; bitcoind -version | head -1", r"Bitcoin Core", 300)
     check("init_on_free", "cat /proc/cmdline", r"init_on_free=1")
+    if SELF:
+        check("podman-offline", "for i in $(seq 60); do apk add -q podman 2>/dev/null && break; sleep 2; done; podman --version", r"podman version", 300)
     # keys only galileo.conf changes from the kernel's defaults, with their exact values
     check("hardening", "echo $(sysctl -n kernel.unprivileged_bpf_disabled kernel.kexec_load_disabled fs.protected_regular kernel.yama.ptrace_scope)",
           r"(?:^|[^\d ])1 1 2 1(?:[^\d ]|$)")
