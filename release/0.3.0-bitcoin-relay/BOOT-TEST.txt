@@ -1,0 +1,23 @@
+openbdk-bitcoin-relay 0.3.0 — boot test 2026-11-09T22:27Z
+iso sha256 6e76f932e643ae04c1bde23cc29582aa2f13beb9dac8208b29fec36a6c13a67c
+QEMU/KVM, 1536 MB, no network device, serial console login; default boot entry: node=bitcoin-relay node.mode=ram
+
+  boot to login                22.7 s
+  memory in use after login    319 MB
+  packages in RAM after login  146 
+  PASS  diskless
+  PASS  amnesia
+  PASS  zram
+  PASS  bankon-ram
+  PASS  bootstrap
+  PASS  node-listed
+  PASS  node-entry
+  PASS  node-up
+  PASS  offline-apk
+  PASS  init_on_free
+  PASS  hardening
+  PASS  parallel
+  PASS  complete
+  memory in use with complete  779 MB
+  packages in RAM with complete 264 
+13/13 passed
