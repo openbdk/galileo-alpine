@@ -7,6 +7,9 @@
 #       complete  every module Alpine can run, in the background (/var/log/ignition.log)
 #       choose    the chooser, at root's first console login (/etc/profile.d/ignition.sh)
 #       plan      the order, written to /var/log/ignition.log
+#   - with `node=ROLE` (openBDK node images): openbdk-node brings that validator, relayer or full node up,
+#       node.mode=ram (default) or usb (the OPENBDK-DATA partition; a LUKS one is unlocked at the console:
+#       the node then waits for root's login), and node.tor=1 for Tor only
 description="Galileo Alpine first boot"
 
 depend() {
@@ -43,6 +46,18 @@ start() {
             esac
         else
             ewarn "Ignition: no key found (a drive with bankonOS/deploy/ignition.sh)"
+        fi
+    fi
+    node="" nmode=ram ntor=""
+    for w in $(cat /proc/cmdline); do case "$w" in node=*) node="${w#node=}" ;; node.mode=*) nmode="${w#node.mode=}" ;; node.tor=1) ntor="--tor" ;; esac; done
+    if [ -n "$node" ]; then
+        if [ "$nmode" = usb ] && blkid -L OPENBDK-LUKS >/dev/null 2>&1; then
+            # the passphrase is asked at the console: bring the node up at root's first login
+            echo "$node --usb $ntor" > /run/openbdk-node.pending
+            einfo "openBDK node ${node}: log in as root to unlock the data partition"
+        else
+            setsid nohup /usr/local/sbin/openbdk-node up "$node" "--${nmode}" $ntor >>/var/log/openbdk-node.log 2>&1 </dev/null &
+            einfo "openBDK node ${node} (${nmode}${ntor:+, Tor only}) is coming up (tail -f /var/log/openbdk-node.log)"
         fi
     fi
     eend 0

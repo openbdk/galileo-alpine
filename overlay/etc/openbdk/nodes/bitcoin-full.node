@@ -1,0 +1,12 @@
+# bitcoin-full — a full, unpruned Bitcoin node: every block kept, so it needs the USB data partition (about 720 GB).
+TITLE="Bitcoin full node (unpruned)"
+KIND="full"
+APKS="bitcoin"
+USER_NAME="bitcoin"
+DAEMON='bitcoind -datadir=$DATA -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -disablewallet=1 -listen=1 -printtoconsole=0'
+RAM_ARGS=""
+USB_ARGS="-prune=0 -dbcache=2048"
+TOR_ARGS="-proxy=127.0.0.1:9050 -onlynet=onion -listen=0 -dnsseed=0 -dns=0"
+TOR_OK="yes"
+NEEDS_USB="yes"
+PORTS="8333/tcp"

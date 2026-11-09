@@ -44,16 +44,17 @@ mkdir -p /work/iso /work/cache
 rm -rf /work/cache/apkovl_* /work/iso/*
 chown -R build /work
 export GALILEO_OVERLAY=/src/overlay
-su build -c "cd /work/aports/scripts && GALILEO_OVERLAY=$GALILEO_OVERLAY sh mkimage.sh \
+GALILEO_NODE="${GALILEO_NODE:-}"
+su build -c "cd /work/aports/scripts && GALILEO_OVERLAY=$GALILEO_OVERLAY GALILEO_NODE=$GALILEO_NODE sh mkimage.sh \
     --tag $ALPINE_BRANCH --outdir /work/iso --workdir /work/cache --arch x86_64 --profile galileo \
     --repository https://dl-cdn.alpinelinux.org/alpine/$ALPINE_BRANCH/main \
     --repository https://dl-cdn.alpinelinux.org/alpine/$ALPINE_BRANCH/community"
 
 iso=$(ls /work/iso/alpine-galileo-*-x86_64.iso | head -1)
 [ -f "$iso" ] || { echo "no ISO produced"; exit 1; }
-out="/src/release/$VERSION"
+if [ -n "$GALILEO_NODE" ]; then out="/src/release/$VERSION-$GALILEO_NODE"; name="openbdk-$GALILEO_NODE-$VERSION-x86_64.iso"
+else out="/src/release/$VERSION"; name="galileo-alpine-$VERSION-x86_64.iso"; fi
 mkdir -p "$out"
-name="galileo-alpine-$VERSION-x86_64.iso"
 cp "$iso" "/out/$name"
 ( cd /out && sha256sum "$name" > "$name.sha256" && sha512sum "$name" > "$name.sha512" )
 cp "/out/$name.sha256" "/out/$name.sha512" "$out/"
@@ -63,6 +64,7 @@ xorriso -osirrox on -indev "/out/$name" -extract /apks /tmp/apks >/dev/null 2>&1
 {
     echo "{"
     echo "  \"version\": \"$VERSION\","
+    echo "  \"node\": \"${GALILEO_NODE:-}\","
     echo "  \"alpine\": \"$ALPINE_BRANCH\","
     echo "  \"aports_commit\": \"$(git -C /work/aports rev-parse FETCH_HEAD)\","
     echo "  \"built\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\","

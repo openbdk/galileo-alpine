@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# openbdk-usb — write an openBDK image (an openbdk-ROLE node image, galileo-alpine, or bankon.iso) to a USB stick, as a
+# bootable USB install, optionally with a data partition for a node's chain in the stick's remaining space.
+#
+#   sudo ./openbdk-usb IMAGE.iso /dev/sdX                 bootable, RAM only: nothing is kept (the image's default)
+#   sudo ./openbdk-usb IMAGE.iso /dev/sdX --data          plus an ext4 partition OPENBDK-DATA in the rest of the stick
+#   sudo ./openbdk-usb IMAGE.iso /dev/sdX --data --luks   the same partition encrypted (LUKS, OPENBDK-LUKS): unlocked at
+#                                                         the console when the node comes up (node.mode=usb)
+#
+# The image is checked against IMAGE.iso.sha256 before anything is written. Everything on the device is erased: you
+# are asked to type the device again. Boots BIOS and UEFI. The data partition is what `openbdk-node up ROLE --usb`
+# (boot entry "data on the USB partition") keeps the chain on; a node's keys never go there (the RAM vault holds them).
+set -euo pipefail
+
+die() { echo "openbdk-usb: $*" >&2; exit 1; }
+iso=${1:-} dev=${2:-}; shift 2 || true
+data=0 luks=0
+for a in "$@"; do case "$a" in --data) data=1 ;; --luks) luks=1; data=1 ;; *) die "unknown option $a" ;; esac; done
+[[ -f "$iso" ]] || die "IMAGE.iso /dev/sdX [--data [--luks]]"
+[[ -b "$dev" ]] || die "$dev is not a block device"
+[[ $EUID -eq 0 ]] || die "run as root"
+[[ "$(lsblk -dno TYPE "$dev")" == disk ]] || die "$dev is not a whole disk (give /dev/sdX, not a partition)"
+if findmnt -rno SOURCE | grep -q "^${dev}"; then die "$dev has mounted partitions: unmount them first"; fi
+[[ -f "${iso}.sha256" ]] || die "no ${iso}.sha256 beside the image: not written unchecked"
+want=$(grep -oE '\b[0-9a-f]{64}\b' "${iso}.sha256" | head -1)
+echo "checking $(basename "$iso") against its sha256…"
+[[ "$(sha256sum "$iso" | cut -d' ' -f1)" == "$want" ]] || die "$(basename "$iso") does not match its sha256: not written"
+size=$(lsblk -bdno SIZE "$dev"); isosz=$(stat -c %s "$iso")
+(( size > isosz + 64 * 1024 * 1024 )) || die "$dev ($((size / 1048576)) MiB) is too small for the image and a data partition"
+lsblk -o NAME,SIZE,MODEL,TRAN "$dev"
+printf 'Everything on %s will be erased. Type the device again to go on: ' "$dev"
+read -r again; [[ "$again" == "$dev" ]] || die "not confirmed"
+
+echo "writing $(basename "$iso") to $dev…"
+dd if="$iso" of="$dev" bs=4M conv=fsync status=progress
+sync
+if (( data )); then
+    command -v sfdisk >/dev/null || die "needs sfdisk (util-linux) for the data partition"
+    # a new partition in the space after the image (the image is a hybrid ISO with an MBR partition table)
+    echo ',,L' | sfdisk --append --no-reread "$dev" >/dev/null || die "could not add the data partition"
+    partprobe "$dev" 2>/dev/null || blockdev --rereadpt "$dev" 2>/dev/null || true
+    sleep 2
+    part=$(lsblk -lnpo NAME,TYPE "$dev" | awk '$2 == "part" {p=$1} END {print p}')
+    [[ -b "$part" ]] || die "the data partition did not appear"
+    if (( luks )); then
+        cryptsetup luksFormat --label OPENBDK-LUKS "$part" || die "luksFormat failed"
+        cryptsetup open "$part" openbdk-usb-prep
+        mkfs.ext4 -q -L OPENBDK-DATA /dev/mapper/openbdk-usb-prep
+        cryptsetup close openbdk-usb-prep
+        echo "data partition: ${part}, LUKS (OPENBDK-LUKS) with OPENBDK-DATA inside"
+    else
+        mkfs.ext4 -q -L OPENBDK-DATA "$part"
+        echo "data partition: ${part}, ext4 OPENBDK-DATA"
+    fi
+fi
+sync
+echo "done: boot ${dev} (BIOS or UEFI). A node image's menu brings its node up in RAM, on the USB partition, or over Tor only."

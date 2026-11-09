@@ -1,0 +1,16 @@
+# bsc-relayer — a BNB Smart Chain full node that relays blocks and transactions (bsc v1.8.2, the official static
+# build, pinned as bsc.install pins it). A BSC node holds terabytes: it needs the USB data partition, and BNB Chain
+# recommends starting from a published snapshot. devp2p discovery is UDP, which Tor does not carry: no Tor mode.
+TITLE="BNB Smart Chain relay node"
+KIND="relayer"
+APKS="unzip"
+USER_NAME="bsc"
+FETCH="https://github.com/bnb-chain/bsc/releases/download/v1.8.2/geth_linux 3009f9580dcca1f88123f908d004de487f594b8c6b370830e473c17da0b8e6ee /usr/local/bin/bsc-geth 0755
+https://github.com/bnb-chain/bsc/releases/download/v1.8.2/mainnet.zip 522cb9902437df2368008b28bebb6b5c35ec026bf2ec41af40117ff507f53fa7 /etc/openbdk/bsc/mainnet.zip 0644"
+SETUP='[ -s /etc/openbdk/bsc/mainnet/config.toml ] || unzip -o -q /etc/openbdk/bsc/mainnet.zip -d /etc/openbdk/bsc; [ -d $DATA/geth/chaindata ] || bsc-geth --datadir $DATA init /etc/openbdk/bsc/mainnet/genesis.json'
+DAEMON='bsc-geth --config /etc/openbdk/bsc/mainnet/config.toml --datadir $DATA --syncmode snap --http --http.addr 127.0.0.1 --http.port 8575 --http.api eth,net,web3 --ws=false --port 30311'
+RAM_ARGS=""
+USB_ARGS=""
+TOR_OK="no"
+NEEDS_USB="yes"
+PORTS="30311/tcp 30311/udp"
