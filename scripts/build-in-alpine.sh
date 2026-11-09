@@ -38,6 +38,7 @@ cp profile/mkimg.galileo.sh profile/genapkovl-galileo.sh /work/aports/scripts/
 adduser -D build 2>/dev/null || true
 addgroup build abuild 2>/dev/null || true
 mkdir -p /work/abuild /home/build/.abuild
+chown -R build /home/build/.abuild   # abuild-keygen runs as build and writes here
 if ! ls /work/abuild/*.rsa >/dev/null 2>&1; then
     su build -c 'abuild-keygen -n -a' >/dev/null 2>&1
     cp /home/build/.abuild/*.rsa /home/build/.abuild/*.rsa.pub /work/abuild/
