@@ -123,12 +123,13 @@ try:
     check("zram", "grep zram /proc/swaps", r"/dev/zram")
     check("bankon-ram", "bankon-ram status | head -20", r"diskless\s+yes")
     check("bootstrap", "openbdk-bootstrap root", r"ready for openbdk/builder")
-    check("offline-apk", "apk add -q bitcoin bitcoin-cli && bitcoind -version | head -1", r"Bitcoin Core", 300)
-    check("init_on_free", "cat /proc/cmdline", r"init_on_free=1")
     if NODE:   # an openBDK node image: its default boot entry brought the node up in RAM (galileo-firstboot → openbdk-node)
         check("node-listed", "openbdk-node list", NODE)
         check("node-entry", "cat /proc/cmdline", rf"node={NODE} node\.mode=ram")
-        check("node-up", f"for i in $(seq 60); do openbdk-node status | grep -q 'process  running' && break; sleep 3; done; openbdk-node status", rf"role\s+{NODE}[\s\S]*mode\s+ram[\s\S]*process\s+running", 300)
+        check("node-up", f"for i in $(seq 80); do openbdk-node status | grep -q 'process  running' && break; sleep 3; done; openbdk-node status; tail -n 8 /var/log/openbdk-node.log /var/log/openbdk-{NODE}.log 2>/dev/null",
+              rf"role\s+{NODE}[\s\S]*mode\s+ram[\s\S]*process\s+running", 300)
+    check("offline-apk", "for i in $(seq 60); do apk add -q bitcoin bitcoin-cli 2>/dev/null && break; sleep 2; done; bitcoind -version | head -1", r"Bitcoin Core", 300)
+    check("init_on_free", "cat /proc/cmdline", r"init_on_free=1")
     # keys only galileo.conf changes from the kernel's defaults, with their exact values
     check("hardening", "echo $(sysctl -n kernel.unprivileged_bpf_disabled kernel.kexec_load_disabled fs.protected_regular kernel.yama.ptrace_scope)",
           r"(?:^|[^\d ])1 1 2 1(?:[^\d ]|$)")

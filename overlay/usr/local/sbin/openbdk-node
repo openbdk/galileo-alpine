@@ -151,10 +151,18 @@ do_up() {
     [ -z "$USER_NAME" ] || [ -z "$KEYS" ] || chown -R "$USER_NAME" "$VAULT"
     cmd=$(eval "echo \"$DAEMON\"")
     log=/var/log/openbdk-$role.log
+    # the daemon runs as its own user and writes its log there itself: the file is made and handed to it first
+    : > "$log"; [ -z "$USER_NAME" ] || chown "$USER_NAME" "$log"
     # shellcheck disable=SC2086
     start-stop-daemon --start --background --make-pidfile --pidfile /run/openbdk-node.pid \
         ${USER_NAME:+--user "$USER_NAME"} --stdout "$log" --stderr "$log" \
         --exec /bin/sh -- -c "exec $cmd $extra" || die "the node did not start (see $log)"
+    sleep 5
+    if ! kill -0 "$(cat /run/openbdk-node.pid 2>/dev/null)" 2>/dev/null; then
+        rm -f /run/openbdk-node.pid
+        tail -n 20 "$log" >&2 2>/dev/null || true
+        die "the node started and stopped: its log is above ($log)"
+    fi
     echo "$role $mode tor=$tor data=$DATA" > "$STATE"
     say "$role is up ($mode$( [ "$tor" -eq 1 ] && echo ', Tor only' || true)): log $log, stop with openbdk-node down"
 }
