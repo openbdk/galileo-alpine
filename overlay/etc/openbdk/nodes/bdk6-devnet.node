@@ -1,0 +1,20 @@
+# bdk6-devnet — openBDK's purpose: a CUSTOM blockchain, deployed. LAIR3/BDK6 (the Blockchain Deployment Kit v6, a Kurtosis
+# package) brings up a private Polygon CDK devnet: its own L1 (Geth 1.17.1 + Lighthouse 8.1.3), zkEVM contracts
+# (Fork 12), the cdk-erigon sequencer, zkevm-prover, AggLayer v0.3 (pessimistic proofs, unified bridge), the bridge
+# service, rollup or Validium, PostgreSQL 17.4, Prometheus and Grafana. BDK6's own Alpine installer does the work
+# (Podman, Kurtosis 2.1.0, Go, Node, Foundry, polycli; Docker CE for Kurtosis' enclave), at the commit pinned here.
+# Containers and chain data live on the USB data partition (BDK6 asks for 8 GB of RAM and room for its images).
+TITLE="BDK6 devnet: a custom Polygon CDK chain with AggLayer (LAIR3/BDK6)"
+KIND="devnet"
+APKS="git bash curl jq"
+USER_NAME=""
+MIN_RAM_MB=7600
+BDK6_COMMIT="9219216753f59f583ae465932a50c0808b86e8ca"
+SETUP='[ -d $DATA/bdk6/.git ] || git clone -q https://github.com/LAIR3/BDK6 $DATA/bdk6; git -C $DATA/bdk6 fetch -q origin $BDK6_COMMIT && git -C $DATA/bdk6 -c advice.detachedHead=false checkout -q $BDK6_COMMIT; [ "$(git -C $DATA/bdk6 rev-parse HEAD)" = "$BDK6_COMMIT" ] || die "BDK6 is not at the pinned commit"; mkdir -p $DATA/docker $DATA/containers /etc/docker /etc/containers; printf "{\"data-root\": \"%s\"}\n" "$DATA/docker" > /etc/docker/daemon.json; printf "[storage]\ndriver = \"overlay\"\ngraphroot = \"%s\"\n" "$DATA/containers" > /etc/containers/storage.conf; say "BDK6 at ${BDK6_COMMIT%"${BDK6_COMMIT#????????}"}: its Alpine installer installs the kit and deploys the enclave bdk-v6 (5 to 20 minutes after the downloads; log $DATA/bdk6-install.log)"; sh $DATA/bdk6/scripts/install-deps-alpine.sh > $DATA/bdk6-install.log 2>&1 || die "BDK6 install failed: tail $DATA/bdk6-install.log"'
+# the node's process: a watch over the enclave, so `openbdk-node status` and `down` have something to follow
+DAEMON='sh -c "while :; do . /etc/profile.d/bdk6-path.sh 2>/dev/null; kurtosis enclave inspect bdk-v6 > $DATA/enclave.txt 2>&1 || echo enclave-missing >> $DATA/enclave.txt; sleep 60; done"'
+RAM_ARGS=""
+USB_ARGS=""
+TOR_OK="no"
+NEEDS_USB="yes"
+PORTS="the enclave's (kurtosis enclave inspect bdk-v6): L1 and L2 RPC, bridge, Grafana"

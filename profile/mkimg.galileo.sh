@@ -32,6 +32,7 @@ profile_galileo() {
 		python3 aria2
 		newt tar
 		e2fsprogs unzip
+		podman crun conmon fuse-overlayfs slirp4netns shadow-uidmap netavark aardvark-dns
 		"
 	apkovl="genapkovl-galileo.sh"
 }

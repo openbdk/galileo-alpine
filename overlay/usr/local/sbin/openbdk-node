@@ -35,7 +35,7 @@ load_role() {
     role=$1
     case "$role" in *[!a-z0-9-]*|"") die "not a role name: $role" ;; esac
     [ -f "$NODES/$role.node" ] || die "no such role: $role (openbdk-node list)"
-    TITLE="" KIND="" APKS="" USER_NAME="" FETCH="" SETUP="" DAEMON="" RAM_ARGS="" USB_ARGS="" TOR_ARGS="" TOR_OK="no" NEEDS_USB="no" PORTS="" KEYS=""
+    TITLE="" KIND="" APKS="" USER_NAME="" FETCH="" SETUP="" DAEMON="" RAM_ARGS="" USB_ARGS="" TOR_ARGS="" TOR_OK="no" NEEDS_USB="no" PORTS="" KEYS="" MIN_RAM_MB=0
     # shellcheck disable=SC1090
     . "$NODES/$role.node"
     [ -n "$DAEMON" ] || die "$role.node names no DAEMON"
@@ -70,6 +70,7 @@ plan() {
     [ -z "$KEYS" ] || echo "keys     /run/bankon-vault/$role/{$(echo "$KEYS" | tr ' ' ',')} (RAM vault; never on disk)"
     echo "runs as  ${USER_NAME:-root}: $DAEMON $( [ "$mode" = usb ] && echo "$USB_ARGS" || echo "$RAM_ARGS") $( [ "$tor" -eq 1 ] && echo "$TOR_ARGS" || true)"
     [ -z "$PORTS" ] || echo "ports    $PORTS"
+    [ "${MIN_RAM_MB:-0}" -eq 0 ] || echo "needs    about ${MIN_RAM_MB} MB of RAM (this machine: $(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo) MB)"
 }
 
 mount_data() {
@@ -131,6 +132,10 @@ do_up() {
     load_role "$1"; shift
     parse_mode "$@"
     [ ! -s "$STATE" ] || die "a node is already up ($(cut -d' ' -f1 "$STATE")): openbdk-node down first"
+    if [ "${MIN_RAM_MB:-0}" -gt 0 ]; then
+        have=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+        [ "$have" -ge "$MIN_RAM_MB" ] || die "$role needs about ${MIN_RAM_MB} MB of RAM; this machine has ${have} MB"
+    fi
     plan
     VAULT=/run/bankon-vault/$role
     for k in $KEYS; do [ -s "$VAULT/$k" ] || die "the key file $VAULT/$k is not in the RAM vault: copy it there from your key medium, then up again"; done

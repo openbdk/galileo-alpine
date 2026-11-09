@@ -43,7 +43,18 @@ mkdir -p /work/iso /work/cache
 # overlay change would silently reuse the old overlay: always rebuild it.
 rm -rf /work/cache/apkovl_* /work/iso/*
 chown -R build /work
-export GALILEO_OVERLAY=/src/overlay
+# the image carries its own source: the commit it is built from (git archive of HEAD, so only what is committed),
+# at /opt/openbdk/src, which openbdk-image builds bankon.iso, openBDK node images and Galileo Alpine from
+rm -rf /work/overlay && cp -a /src/overlay /work/overlay
+mkdir -p /work/overlay/opt/openbdk/src
+git -C /src archive --format=tar.gz --prefix=galileo-alpine/ HEAD > /work/overlay/opt/openbdk/src/galileo-alpine.tar.gz
+{
+    echo "galileo-alpine $(git -C /src rev-parse HEAD)"
+    echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ) as ${GALILEO_NODE:+openbdk-${GALILEO_NODE}-}${VERSION}"
+    [ -z "$(git -C /src status --porcelain -- . ':!release' ':!dist' 2>/dev/null)" ] || echo "note: the build tree had uncommitted changes; the source here is the commit, not them"
+    echo "sha256 $(sha256sum /work/overlay/opt/openbdk/src/galileo-alpine.tar.gz | cut -d' ' -f1)  galileo-alpine.tar.gz"
+} > /work/overlay/opt/openbdk/src/SOURCE.txt
+export GALILEO_OVERLAY=/work/overlay
 GALILEO_NODE="${GALILEO_NODE:-}"
 su build -c "cd /work/aports/scripts && GALILEO_OVERLAY=$GALILEO_OVERLAY GALILEO_NODE=$GALILEO_NODE sh mkimage.sh \
     --tag $ALPINE_BRANCH --outdir /work/iso --workdir /work/cache --arch x86_64 --profile galileo \
