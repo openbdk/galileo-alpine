@@ -31,12 +31,24 @@ git -C /work/aports fetch -q --depth 1 origin "$APORTS_REF"
 git -C /work/aports -c advice.detachedHead=false checkout -q FETCH_HEAD -- scripts
 cp profile/mkimg.galileo.sh profile/genapkovl-galileo.sh /work/aports/scripts/
 
-# mkimage signs the ISO's apk index with a throwaway key; its public half
-# rides on the ISO so apk trusts the ISO repository and nothing else new.
+# mkimage signs the ISO's apk index with a build key; its public half rides on the ISO (and in the initramfs) so apk
+# trusts the ISO repository and nothing else new. The key is made once and kept in the work volume: mkimage caches the
+# kernel/initramfs section and the apks section separately, so a new key per build leaves a cached initramfs trusting
+# an old key while a rebuilt APKINDEX is signed with the new one ("UNTRUSTED signature", no /sbin/init at boot).
 adduser -D build 2>/dev/null || true
 addgroup build abuild 2>/dev/null || true
-su build -c 'abuild-keygen -n -a' >/dev/null 2>&1
-cp /home/build/.abuild/*.rsa.pub /etc/apk/keys/
+mkdir -p /work/abuild /home/build/.abuild
+if ! ls /work/abuild/*.rsa >/dev/null 2>&1; then
+    su build -c 'abuild-keygen -n -a' >/dev/null 2>&1
+    cp /home/build/.abuild/*.rsa /home/build/.abuild/*.rsa.pub /work/abuild/
+    # a new key: what an earlier key signed and cached must not be reused
+    rm -rf /work/cache
+fi
+key=$(ls /work/abuild/*.rsa | head -1)
+cp /work/abuild/*.rsa /work/abuild/*.rsa.pub /home/build/.abuild/
+echo "PACKAGER_PRIVKEY=\"/home/build/.abuild/$(basename "$key")\"" > /home/build/.abuild/abuild.conf
+chown -R build /home/build/.abuild
+cp /work/abuild/*.rsa.pub /etc/apk/keys/
 
 mkdir -p /work/iso /work/cache
 # mkimage caches the apkovl section keyed on the generator script alone, so an
