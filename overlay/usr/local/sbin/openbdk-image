@@ -1,0 +1,105 @@
+#!/bin/sh
+# openbdk-image — build images from the source this image carries (/opt/openbdk/src), in podman, the way openBDK does.
+# Every image openBDK builds carries the commit it was built from, so each can build the others:
+#   bankon.iso      builds an openBDK node image (bdk6-devnet, …) or a new bankon.iso
+#   a node image    builds bankon.iso, or another node image
+#
+#   openbdk-image plan   bankon [YYYY.MM.DD] | node ROLE [VERSION] | galileo VERSION
+#   openbdk-image build  bankon [YYYY.MM.DD] | node ROLE [VERSION] | galileo VERSION   [--out DIR]
+#   openbdk-image source                     what this image was built from
+#
+#   bankon     bankon-YYYY.MM.DD.iso (default: today): Galileo Alpine with Ignition in its boot menu, which installs
+#              bankonOS from a key, for existing, mainstream chains (wallets, Bitcoin, Ethereum, BSC…)
+#   node ROLE  openbdk-ROLE-VERSION-x86_64.iso: one node, standalone (bdk6-devnet: a custom chain, BDK6; or a relayer,
+#              validator or full node: openbdk-node list)
+#   galileo    galileo-alpine-VERSION-x86_64.iso: the plain openBDK image
+#
+# Where it works: the OPENBDK-DATA partition when there is one (mounted at /mnt/openbdk-data: podman's storage and the
+# build there, kept), else RAM (about 6 GB free needed). It needs the network: the alpine:3.24 container, Alpine's
+# aports at the pinned commit, and the packages. Podman installs from this image's own repository. Output with its
+# .sha256 (and for bankon, a .json naming what it is), in DIR (default: the work area's out/).
+set -eu
+
+SRC=/opt/openbdk/src
+die() { echo "openbdk-image: $*" >&2; exit 1; }
+say() { echo "openbdk-image: $*"; }
+
+[ -s "$SRC/galileo-alpine.tar.gz" ] || die "this image carries no build source ($SRC): build one with galileo-alpine 0.3.0 or newer"
+
+target() {   # sets KIND NAME VER ROLE from the arguments
+    KIND=${1:-}; ROLE=""
+    case "$KIND" in
+        bankon)  VER=${2:-$(date -u +%Y.%m.%d)}; echo "$VER" | grep -Eq '^20[0-9]{2}\.[01][0-9]\.[0-3][0-9]$' || die "bankon YYYY.MM.DD"; NAME="bankon-$VER.iso" ;;
+        node)    ROLE=${2:-}; VER=${3:-0.3.0}; [ -n "$ROLE" ] || die "node ROLE [VERSION] (openbdk-node list)"; NAME="openbdk-$ROLE-$VER-x86_64.iso" ;;
+        galileo) VER=${2:-}; [ -n "$VER" ] || die "galileo VERSION"; NAME="galileo-alpine-$VER-x86_64.iso" ;;
+        *) die "bankon | node ROLE | galileo VERSION" ;;
+    esac
+    echo "$VER" | grep -Eq '^[0-9][0-9.]*$' || die "not a version: $VER"
+}
+
+workarea() {
+    if mountpoint -q /mnt/openbdk-data 2>/dev/null || { dev=$(blkid -L OPENBDK-DATA 2>/dev/null) && mkdir -p /mnt/openbdk-data && mount "$dev" /mnt/openbdk-data; }; then
+        WORK=/mnt/openbdk-data/openbdk-image
+    else
+        WORK=/var/tmp/openbdk-image
+        free=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
+        [ "$free" -ge 6000 ] || die "no OPENBDK-DATA partition, and ${free} MB of RAM free: an image build needs about 6 GB (openbdk-node data-prepare, or a machine with more RAM)"
+    fi
+    mkdir -p "$WORK/out" "$WORK/containers"
+}
+
+do_plan() {
+    target "$@"
+    if [ -n "$ROLE" ]; then
+        tar -xzOf "$SRC/galileo-alpine.tar.gz" "galileo-alpine/overlay/etc/openbdk/nodes/$ROLE.node" >/dev/null 2>&1 || die "the carried source has no role $ROLE"
+    fi
+    echo "builds   $NAME"
+    echo "from     $(head -1 "$SRC/SOURCE.txt" 2>/dev/null || echo "$SRC/galileo-alpine.tar.gz")"
+    echo "with     podman (from this image's repository) running galileo-alpine's build.sh in alpine:3.24 (aports pinned)"
+    echo "needs    the network, and the OPENBDK-DATA partition or about 6 GB of free RAM"
+    case "$KIND" in
+        bankon) echo "boot     Galileo (core), Galileo complete, Ignition: Oppenheimer complete / choose modules / plan" ;;
+        node)   echo "boot     the node $ROLE: in RAM, on USB data, each over Tor only (where the role allows); then Galileo and Ignition" ;;
+        galileo) echo "boot     Galileo (core), Galileo complete, and Ignition's entries" ;;
+    esac
+}
+
+do_build() {
+    out=""
+    a1=${1:-} a2=${2:-} a3=${3:-}
+    for x in "$@"; do case "$x" in --out) out=next ;; *) [ "$out" = next ] && out=$x ;; esac; done
+    target "$a1" "$a2" "$a3"
+    [ "$(id -u)" -eq 0 ] || die "run as root (doas openbdk-image build …)"
+    workarea
+    [ -n "$out" ] && [ "$out" != next ] || out=$WORK/out
+    mkdir -p "$out"
+    say "building $NAME in $WORK"
+    command -v podman >/dev/null || apk add -q podman crun fuse-overlayfs slirp4netns shadow-uidmap || die "podman did not install"
+    rc-service cgroups start >/dev/null 2>&1 || true   # rootful podman on Alpine (OpenRC) needs the cgroups service
+    mkdir -p /etc/containers
+    printf '[storage]\ndriver = "overlay"\ngraphroot = "%s"\n' "$WORK/containers" > /etc/containers/storage.conf
+    curl -fsS --max-time 15 -o /dev/null https://dl-cdn.alpinelinux.org/alpine/ || die "no network: the build fetches alpine:3.24, aports and packages"
+    rm -rf "$WORK/src"; mkdir -p "$WORK/src"
+    tar -xzf "$SRC/galileo-alpine.tar.gz" -C "$WORK/src"
+    cd "$WORK/src/galileo-alpine"
+    case "$KIND" in
+        node) bash ./build.sh "$VER" --node "$ROLE" ;;
+        *)    bash ./build.sh "$VER" ;;
+    esac
+    built=dist/galileo-alpine-$VER-x86_64.iso; [ "$KIND" = node ] && built=dist/$NAME
+    [ -s "$built" ] || die "no image was produced"
+    cp "$built" "$out/$NAME"
+    ( cd "$out" && sha256sum "$NAME" > "$NAME.sha256" )
+    if [ "$KIND" = bankon ]; then
+        printf '{"name":"%s","version":"%s","contents":"galileo-alpine-%s-x86_64.iso, with Ignition in its boot menu","built_by":"openbdk-image on %s","source":"%s"}\n' \
+            "$NAME" "$VER" "$VER" "$(hostname)" "$(head -1 "$SRC/SOURCE.txt" | cut -d' ' -f2)" > "$out/bankon-$VER.json"
+    fi
+    say "built $out/$NAME ($(du -h "$out/$NAME" | cut -f1)), sha256 $(cut -c1-16 "$out/$NAME.sha256")…"
+}
+
+case "${1:-}" in
+    plan)   shift; do_plan "$@" ;;
+    build)  shift; do_build "$@" ;;
+    source) cat "$SRC/SOURCE.txt" ;;
+    *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

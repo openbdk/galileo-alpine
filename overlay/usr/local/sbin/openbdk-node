@@ -1,0 +1,219 @@
+#!/bin/sh
+# openbdk-node — run a validator, relayer or full node on Galileo Alpine (openBDK), standalone.
+#
+# A node role is a file in /etc/openbdk/nodes/ROLE.node (what to install, what to run, how it runs in RAM, on a USB
+# data partition, or over Tor). This tool brings one up the same way whatever the chain:
+#
+#   openbdk-node list                         the roles on this image
+#   openbdk-node plan ROLE [--ram|--usb] [--tor]   what `up` would do, doing nothing
+#   openbdk-node up ROLE [--ram|--usb] [--tor]
+#        --ram   (default) data in RAM: amnesic, gone at power-off; pruned where the chain allows it
+#        --usb   data on the partition labelled OPENBDK-DATA (or the LUKS partition OPENBDK-LUKS, unlocked at the
+#                console): kept across boots, on the boot stick or any attached drive
+#        --tor   tails' way: Tor only. Tor starts, the firewall drops every packet not from Tor (nftables), the MAC
+#                is randomised, and the node's traffic goes through Tor (refused for chains whose p2p Tor cannot
+#                carry, e.g. devp2p's UDP discovery)
+#   openbdk-node status
+#   openbdk-node down
+#   openbdk-node data-prepare PARTITION [--luks]   format a partition as OPENBDK-DATA (asks you to type it again)
+#
+# Keys (validators): never on the data partition. Put them in the RAM vault each boot (/run/bankon-vault/ROLE/, the
+# files the role's KEYS names), e.g. from a separate key USB; bankon-amnesia shreds the vault at shutdown.
+# At boot: node=ROLE node.mode=ram|usb node.tor=1 on the kernel line (galileo-firstboot), as the node images'
+# boot menus give them.
+set -eu
+
+NODES=/etc/openbdk/nodes
+STATE=/run/openbdk-node.state
+DATA_MNT=/mnt/openbdk-data
+
+die() { echo "openbdk-node: $*" >&2; exit 1; }
+say() { echo "openbdk-node: $*"; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run as root (doas openbdk-node …)"; }
+
+load_role() {
+    role=$1
+    case "$role" in *[!a-z0-9-]*|"") die "not a role name: $role" ;; esac
+    [ -f "$NODES/$role.node" ] || die "no such role: $role (openbdk-node list)"
+    TITLE="" KIND="" APKS="" USER_NAME="" FETCH="" SETUP="" DAEMON="" RAM_ARGS="" USB_ARGS="" TOR_ARGS="" TOR_OK="no" NEEDS_USB="no" PORTS="" KEYS="" MIN_RAM_MB=0
+    # shellcheck disable=SC1090
+    . "$NODES/$role.node"
+    [ -n "$DAEMON" ] || die "$role.node names no DAEMON"
+}
+
+parse_mode() {
+    mode=ram tor=0
+    for a in "$@"; do
+        case "$a" in
+            --ram) mode=ram ;; --usb) mode=usb ;; --tor) tor=1 ;;
+            *) die "unknown option $a (--ram, --usb, --tor)" ;;
+        esac
+    done
+    [ "$mode" = usb ] || [ "$NEEDS_USB" != yes ] || die "$role holds more than RAM can: use --usb (a partition labelled OPENBDK-DATA; openbdk-node data-prepare)"
+    [ "$tor" -eq 0 ] || [ "$TOR_OK" = yes ] || die "$role cannot run over Tor only (its p2p uses what Tor does not carry): run it without --tor"
+}
+
+do_list() {
+    for f in "$NODES"/*.node; do
+        [ -f "$f" ] || continue
+        ( load_role "$(basename "$f" .node)"
+          printf '%-16s %-9s %s%s%s\n' "$role" "$KIND" "$TITLE" "$([ "$NEEDS_USB" = yes ] && echo ' [USB data]' || echo ' [RAM or USB]')" "$([ "$TOR_OK" = yes ] && echo ' [Tor ok]' || true)" )
+    done
+}
+
+plan() {
+    echo "role     $role: $TITLE ($KIND)"
+    echo "data     $( [ "$mode" = usb ] && echo "the OPENBDK-DATA partition, $DATA_MNT/$role (kept)" || echo "RAM, /var/lib/openbdk/$role (gone at power-off)")"
+    echo "network  $( [ "$tor" -eq 1 ] && echo "Tor only: firewall drops everything not from Tor, MAC randomised" || echo "direct")"
+    [ -z "$APKS" ] || echo "packages $APKS (from the image, or the network)"
+    [ -z "$FETCH" ] || echo "$FETCH" | while read -r url sum dest _m; do echo "fetch    $dest from $url (sha256 ${sum%"${sum#????????????????}"}…)"; done
+    [ -z "$KEYS" ] || echo "keys     /run/bankon-vault/$role/{$(echo "$KEYS" | tr ' ' ',')} (RAM vault; never on disk)"
+    echo "runs as  ${USER_NAME:-root}: $DAEMON $( [ "$mode" = usb ] && echo "$USB_ARGS" || echo "$RAM_ARGS") $( [ "$tor" -eq 1 ] && echo "$TOR_ARGS" || true)"
+    [ -z "$PORTS" ] || echo "ports    $PORTS"
+    [ "${MIN_RAM_MB:-0}" -eq 0 ] || echo "needs    about ${MIN_RAM_MB} MB of RAM (this machine: $(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo) MB)"
+}
+
+mount_data() {
+    mkdir -p "$DATA_MNT"
+    mountpoint -q "$DATA_MNT" && return 0
+    if [ -e /dev/disk/by-label/OPENBDK-LUKS ] || blkid -L OPENBDK-LUKS >/dev/null 2>&1; then
+        dev=$(blkid -L OPENBDK-LUKS)
+        [ -e /dev/mapper/openbdk-data ] || cryptsetup open "$dev" openbdk-data || die "could not unlock $dev"
+        mount /dev/mapper/openbdk-data "$DATA_MNT"
+    elif dev=$(blkid -L OPENBDK-DATA 2>/dev/null) && [ -n "$dev" ]; then
+        mount "$dev" "$DATA_MNT"
+    else
+        die "no partition labelled OPENBDK-DATA or OPENBDK-LUKS: openbdk-node data-prepare PARTITION [--luks], or write the stick with openbdk-usb --data"
+    fi
+}
+
+tor_only() {
+    say "Tor only: randomising the MAC, starting Tor, closing every other way out"
+    for n in /sys/class/net/*; do
+        i=$(basename "$n"); [ "$i" = lo ] && continue
+        ip link set "$i" down 2>/dev/null || true; macchanger -r "$i" >/dev/null 2>&1 || true; ip link set "$i" up 2>/dev/null || true
+    done
+    udhcpc -q -n -i eth0 >/dev/null 2>&1 || true
+    rc-service tor start >/dev/null 2>&1 || rc-service tor restart >/dev/null 2>&1 || die "Tor did not start"
+    toruid=$(id -u tor 2>/dev/null) || die "no tor user"
+    nft -f - <<NFT
+table inet openbdk_tor
+delete table inet openbdk_tor
+table inet openbdk_tor {
+  chain out {
+    type filter hook output priority 0; policy drop;
+    oif lo accept
+    meta skuid $toruid accept
+    ct state established,related accept
+  }
+}
+NFT
+    for _ in $(seq 60); do
+        curl -s --socks5-hostname 127.0.0.1:9050 --max-time 10 https://check.torproject.org/api/ip 2>/dev/null | grep -q '"IsTor":true' && { say "Tor is up"; return 0; }
+        sleep 5
+    done
+    die "Tor did not bootstrap within five minutes (a clock far off stops it: set the RTC to UTC)"
+}
+
+fetch_pinned() {
+    echo "$FETCH" | while read -r url sum dest m; do
+        [ -n "$url" ] || continue
+        if [ -s "$dest" ] && echo "$sum  $dest" | sha256sum -c - >/dev/null 2>&1; then continue; fi
+        mkdir -p "$(dirname "$dest")"
+        tmp="$dest.part"
+        curl -fsSL --retry 2 --connect-timeout 20 -o "$tmp" "$url" || die "cannot download $url"
+        echo "$sum  $tmp" | sha256sum -c - >/dev/null 2>&1 || { rm -f "$tmp"; die "$(basename "$dest") does not match its pinned sha256"; }
+        mv "$tmp" "$dest"; chmod "${m:-0644}" "$dest"
+    done
+}
+
+do_up() {
+    need_root
+    load_role "$1"; shift
+    parse_mode "$@"
+    [ ! -s "$STATE" ] || die "a node is already up ($(cut -d' ' -f1 "$STATE")): openbdk-node down first"
+    if [ "${MIN_RAM_MB:-0}" -gt 0 ]; then
+        have=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+        [ "$have" -ge "$MIN_RAM_MB" ] || die "$role needs about ${MIN_RAM_MB} MB of RAM; this machine has ${have} MB"
+    fi
+    plan
+    VAULT=/run/bankon-vault/$role
+    for k in $KEYS; do [ -s "$VAULT/$k" ] || die "the key file $VAULT/$k is not in the RAM vault: copy it there from your key medium, then up again"; done
+    [ "$tor" -eq 0 ] || tor_only
+    # shellcheck disable=SC2086
+    [ -z "$APKS" ] || apk add -q $APKS || die "cannot install $APKS"
+    [ -z "$FETCH" ] || fetch_pinned
+    if [ "$mode" = usb ]; then mount_data; DATA=$DATA_MNT/$role; extra=$USB_ARGS; else DATA=/var/lib/openbdk/$role; extra=$RAM_ARGS; fi
+    [ "$tor" -eq 0 ] || extra="$extra $TOR_ARGS"
+    mkdir -p "$DATA"
+    if [ -n "$USER_NAME" ]; then
+        id -u "$USER_NAME" >/dev/null 2>&1 || adduser -S -D -H -h "$DATA" -s /sbin/nologin "$USER_NAME"
+        chown -R "$USER_NAME" "$DATA"; [ -z "$KEYS" ] || { chown -R "$USER_NAME" "$VAULT"; chmod 700 "$VAULT"; }
+    fi
+    ADDR=""   # a role's SETUP may set it (the validator's address), and its DAEMON use it
+    export ADDR
+    if [ -n "$SETUP" ]; then eval "$SETUP"; fi
+    [ -z "$USER_NAME" ] || [ -z "$KEYS" ] || chown -R "$USER_NAME" "$VAULT"
+    cmd=$(eval "echo \"$DAEMON\"")
+    log=/var/log/openbdk-$role.log
+    # the daemon runs as its own user and writes its log there itself: the file is made and handed to it first
+    : > "$log"; [ -z "$USER_NAME" ] || chown "$USER_NAME" "$log"
+    # shellcheck disable=SC2086
+    start-stop-daemon --start --background --make-pidfile --pidfile /run/openbdk-node.pid \
+        ${USER_NAME:+--user "$USER_NAME"} --stdout "$log" --stderr "$log" \
+        --exec /bin/sh -- -c "exec $cmd $extra" || die "the node did not start (see $log)"
+    sleep 5
+    if ! kill -0 "$(cat /run/openbdk-node.pid 2>/dev/null)" 2>/dev/null; then
+        rm -f /run/openbdk-node.pid
+        tail -n 20 "$log" >&2 2>/dev/null || true
+        die "the node started and stopped: its log is above ($log)"
+    fi
+    echo "$role $mode tor=$tor data=$DATA" > "$STATE"
+    say "$role is up ($mode$( [ "$tor" -eq 1 ] && echo ', Tor only' || true)): log $log, stop with openbdk-node down"
+}
+
+do_down() {
+    need_root
+    [ -s "$STATE" ] || { say "no node is up"; return 0; }
+    start-stop-daemon --stop --pidfile /run/openbdk-node.pid --retry TERM/120/KILL/5 >/dev/null 2>&1 || true
+    rm -f /run/openbdk-node.pid "$STATE"
+    nft delete table inet openbdk_tor 2>/dev/null || true
+    mountpoint -q "$DATA_MNT" && { umount "$DATA_MNT" || true; }
+    [ -e /dev/mapper/openbdk-data ] && { cryptsetup close openbdk-data || true; }
+    say "the node is down"
+}
+
+do_status() {
+    if [ ! -s "$STATE" ]; then echo "no node is up (openbdk-node list)"; return 0; fi
+    set -- $(cat "$STATE")
+    echo "role     $1"; echo "mode     $2 ($3)"; echo "data     ${4#data=} ($(du -sh "${4#data=}" 2>/dev/null | cut -f1))"
+    if [ -s /run/openbdk-node.pid ] && kill -0 "$(cat /run/openbdk-node.pid)" 2>/dev/null; then echo "process  running (pid $(cat /run/openbdk-node.pid))"; else echo "process  NOT running: see /var/log/openbdk-$1.log"; fi
+}
+
+do_data_prepare() {
+    need_root
+    part=${1:-}; luks=${2:-}
+    [ -b "$part" ] || die "data-prepare PARTITION [--luks]: a block device such as /dev/sdb2"
+    printf 'Everything on %s will be erased. Type the device again to go on: ' "$part"
+    read -r again; [ "$again" = "$part" ] || die "not confirmed"
+    apk add -q e2fsprogs cryptsetup >/dev/null 2>&1 || true
+    if [ "$luks" = "--luks" ]; then
+        cryptsetup luksFormat --label OPENBDK-LUKS "$part" || die "luksFormat failed"
+        cryptsetup open "$part" openbdk-prep || die "could not open it"
+        mkfs.ext4 -q -L OPENBDK-DATA /dev/mapper/openbdk-prep && cryptsetup close openbdk-prep
+        say "$part: LUKS (OPENBDK-LUKS) with an ext4 OPENBDK-DATA inside; up ROLE --usb unlocks it at the console"
+    else
+        mkfs.ext4 -q -L OPENBDK-DATA "$part" || die "mkfs failed"
+        say "$part: ext4, labelled OPENBDK-DATA; up ROLE --usb keeps its data there"
+    fi
+}
+
+case "${1:-}" in
+    list)   do_list ;;
+    plan)   shift; load_role "${1:-}"; shift; parse_mode "$@"; plan ;;
+    up)     shift; do_up "$@" ;;
+    down)   do_down ;;
+    status) do_status ;;
+    data-prepare) shift; do_data_prepare "$@" ;;
+    *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -2,6 +2,14 @@
 # Galileo Alpine — runs at every boot (diskless: every boot is the first).
 #   - bash as root's shell (what openBDK's basher.sh sets up, done here unattended)
 #   - with `openbdk=1` on the kernel command line: openbdk-bootstrap runs too
+#   - with `galileo=complete`: the complete set installs from the ISO (galileo-complete)
+#   - with `ignition=complete|choose|plan`: Ignition, from the key (bankonOS/deploy on any attached drive):
+#       complete  every module Alpine can run, in the background (/var/log/ignition.log)
+#       choose    the chooser, at root's first console login (/etc/profile.d/ignition.sh)
+#       plan      the order, written to /var/log/ignition.log
+#   - with `node=ROLE` (openBDK node images): openbdk-node brings that validator, relayer or full node up,
+#       node.mode=ram (default) or usb (the OPENBDK-DATA partition; a LUKS one is unlocked at the console:
+#       the node then waits for root's login), and node.tor=1 for Tor only
 description="Galileo Alpine first boot"
 
 depend() {
@@ -12,10 +20,45 @@ depend() {
 start() {
     ebegin "Galileo first boot"
     command -v usermod >/dev/null && usermod -s /bin/bash root 2>/dev/null
+    if grep -qw 'galileo=complete' /proc/cmdline; then
+        /usr/local/sbin/galileo-complete >/var/log/galileo-complete.log 2>&1 \
+            && einfo "complete set installed (/var/log/galileo-complete.log)" \
+            || ewarn "galileo-complete failed (/var/log/galileo-complete.log)"
+    fi
     if grep -qw 'openbdk=1' /proc/cmdline; then
         /usr/local/sbin/openbdk-bootstrap root >/var/log/openbdk-bootstrap.log 2>&1 \
             && einfo "openbdk-bootstrap done (/var/log/openbdk-bootstrap.log)" \
             || ewarn "openbdk-bootstrap failed (/var/log/openbdk-bootstrap.log)"
+    fi
+    ignition=""
+    for w in $(cat /proc/cmdline); do case "$w" in ignition=*) ignition="${w#ignition=}" ;; esac; done
+    if [ -n "$ignition" ]; then
+        if key=$(/usr/local/sbin/ignition-key); then
+            einfo "Ignition: the key is ${key}"
+            case "$ignition" in
+                complete) setsid nohup bash "${key}/ignition.sh" --complete --yes >>/var/log/ignition.log 2>&1 </dev/null &
+                          einfo "Ignition: Oppenheimer complete is running (tail -f /var/log/ignition.log)" ;;
+                plan)     setsid nohup bash "${key}/ignition.sh" --plan >>/var/log/ignition.log 2>&1 </dev/null &
+                          einfo "Ignition: the plan goes to /var/log/ignition.log" ;;
+                choose)   echo "$key" > /run/ignition.choose
+                          einfo "Ignition: log in as root to choose" ;;
+                *)        ewarn "Ignition: unknown ignition=${ignition} (complete, choose or plan)" ;;
+            esac
+        else
+            ewarn "Ignition: no key found (a drive with bankonOS/deploy/ignition.sh)"
+        fi
+    fi
+    node="" nmode=ram ntor=""
+    for w in $(cat /proc/cmdline); do case "$w" in node=*) node="${w#node=}" ;; node.mode=*) nmode="${w#node.mode=}" ;; node.tor=1) ntor="--tor" ;; esac; done
+    if [ -n "$node" ]; then
+        if [ "$nmode" = usb ] && blkid -L OPENBDK-LUKS >/dev/null 2>&1; then
+            # the passphrase is asked at the console: bring the node up at root's first login
+            echo "$node --usb $ntor" > /run/openbdk-node.pending
+            einfo "openBDK node ${node}: log in as root to unlock the data partition"
+        else
+            setsid nohup /usr/local/sbin/openbdk-node up "$node" "--${nmode}" $ntor >>/var/log/openbdk-node.log 2>&1 </dev/null &
+            einfo "openBDK node ${node} (${nmode}${ntor:+, Tor only}) is coming up (tail -f /var/log/openbdk-node.log)"
+        fi
     fi
     eend 0
 }

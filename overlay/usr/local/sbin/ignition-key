@@ -1,0 +1,28 @@
+#!/bin/sh
+# ignition-key — find the key: an attached filesystem holding bankonOS/deploy/ignition.sh.
+# Prints that deploy folder. A filesystem is mounted read-only under /media/ignition-DEV to look,
+# and stays mounted when it is the key. USB storage can take a few seconds to appear: it looks for
+# up to IGNITION_WAIT seconds (default 15).
+set -u
+wait=${IGNITION_WAIT:-15}
+# the usual key filesystems, loaded up front (BusyBox mount only tries what is loaded)
+for fs in vfat exfat ext4; do modprobe -q "$fs" 2>/dev/null; done
+found() { [ -f "$1/bankonOS/deploy/ignition.sh" ] && { echo "$1/bankonOS/deploy"; exit 0; }; }
+while :; do
+    for m in /media/* /mnt/*; do [ -d "$m" ] && found "$m"; done
+    for dev in $(blkid 2>/dev/null | cut -d: -f1); do
+        case "$dev" in /dev/loop*|/dev/ram*|/dev/zram*) continue ;; esac
+        grep -q "^$dev " /proc/mounts && continue
+        mp="/media/ignition-${dev##*/}"
+        mkdir -p "$mp"
+        if mount -o ro "$dev" "$mp" 2>/dev/null; then
+            found "$mp"
+            umount "$mp"
+        fi
+        rmdir "$mp" 2>/dev/null
+    done
+    [ "$wait" -le 0 ] && break
+    sleep 1; wait=$((wait - 1))
+done
+echo "ignition-key: no key found (a filesystem with bankonOS/deploy/ignition.sh)" >&2
+exit 1

@@ -1,0 +1,18 @@
+# bsc-validator — a BNB Smart Chain validator: bsc-relayer that also seals blocks with the validator's key.
+# The key never touches the data partition: put the keystore file and its password in the RAM vault each boot
+# (/run/bankon-vault/bsc-validator/keystore.json and password), e.g. from a separate key USB; they are shredded at
+# shutdown. Becoming an active validator (staking, registration) happens on chain, outside this image.
+TITLE="BNB Smart Chain validator"
+KIND="validator"
+APKS="unzip jq"
+USER_NAME="bsc"
+FETCH="https://github.com/bnb-chain/bsc/releases/download/v1.8.2/geth_linux 3009f9580dcca1f88123f908d004de487f594b8c6b370830e473c17da0b8e6ee /usr/local/bin/bsc-geth 0755
+https://github.com/bnb-chain/bsc/releases/download/v1.8.2/mainnet.zip 522cb9902437df2368008b28bebb6b5c35ec026bf2ec41af40117ff507f53fa7 /etc/openbdk/bsc/mainnet.zip 0644"
+KEYS="keystore.json password"
+SETUP='[ -s /etc/openbdk/bsc/mainnet/config.toml ] || unzip -o -q /etc/openbdk/bsc/mainnet.zip -d /etc/openbdk/bsc; [ -d $DATA/geth/chaindata ] || bsc-geth --datadir $DATA init /etc/openbdk/bsc/mainnet/genesis.json; mkdir -p $VAULT/keystore; cp $VAULT/keystore.json $VAULT/keystore/; ADDR=0x$(jq -r .address $VAULT/keystore.json)'
+DAEMON='bsc-geth --config /etc/openbdk/bsc/mainnet/config.toml --datadir $DATA --keystore $VAULT/keystore --syncmode snap --mine --miner.etherbase $ADDR --unlock $ADDR --password $VAULT/password --allow-insecure-unlock=false --http --http.addr 127.0.0.1 --http.port 8575 --http.api eth,net,web3 --ws=false --port 30311'
+RAM_ARGS=""
+USB_ARGS=""
+TOR_OK="no"
+NEEDS_USB="yes"
+PORTS="30311/tcp 30311/udp"
